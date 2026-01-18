@@ -20,6 +20,7 @@
 #include <Eigen/Dense>
 #include <string>
 #include <vector>
+#include <deque>
 #include <iostream>
 
 using namespace types;
@@ -36,12 +37,19 @@ private:
     
     std::vector<const char*> input_names_;
     std::vector<const char*> output_names_;
+    std::vector<Ort::AllocatedStringPtr> input_name_ptrs_;
+    std::vector<Ort::AllocatedStringPtr> output_name_ptrs_;
 
-    const int obs_dim_ = 45;
+    const int obs_frame_dim_ = 45;
+    const int obs_history_len_ = 6;
+    const int obs_dim_ = obs_frame_dim_ * obs_history_len_;
     const int act_dim_ = 12;
     const int motor_num = 12;
+    VecXf history = VecXf::Zero(obs_history_len_ * obs_frame_dim_);
+
 
     VecXf current_obs_;
+    VecXf obs_frame_;
     VecXf joint_pos_rl = VecXf(act_dim_);// in rl squenece
     VecXf joint_vel_rl = VecXf(act_dim_);
     
@@ -76,9 +84,56 @@ private:
                                              0.125, 0.25, 0.25,
                                              0.125, 0.25, 0.25};
 
-    RobotAction ra;
-    
+    std::deque<VecXf> obs_history_;
 
+    RobotAction ra;
+
+    // void update_history(VecXf& history, const VecXf& obs)
+    // {
+    //     int obs_dim = obs.size();
+
+    //     // 左移 1 帧（丢弃最老的）
+    //     history.segment(0, obs_dim * 5) = history.segment(obs_dim, obs_dim * 5);
+
+    //     // 将最新 obs 放到最后一帧
+    //     history.segment(obs_dim * 5, obs_dim) = obs;
+    // }
+    void update_history(VecXf& history, const VecXf& obs)
+    {
+        const int obs_dim = obs.size();
+
+        history.segment(obs_dim, obs_dim * 5) =
+            history.segment(0, obs_dim * 5).eval();
+
+        history.segment(0, obs_dim) = obs;
+    }
+
+    
+    void ResetObservationHistory() {
+        obs_frame_.setZero(obs_frame_dim_);
+        obs_history_.clear();
+        for (int i = 0; i < obs_history_len_; ++i) {
+            obs_history_.push_back(obs_frame_);
+        }
+        current_obs_.setZero(obs_dim_);
+    }
+
+    void UpdateCurrentObsFromHistory() {
+        current_obs_.setZero();
+        int offset = 0;
+        for (const auto& frame : obs_history_) {
+            current_obs_.segment(offset, obs_frame_dim_) = frame;
+            offset += obs_frame_dim_;
+        }
+    }
+
+    void AppendObservationFrame(const VecXf& frame) {
+        if (obs_history_.size() >= obs_history_len_) {
+            obs_history_.pop_front();
+        }
+        obs_history_.push_back(frame);
+        UpdateCurrentObsFromHistory();
+    }
 
 public:
     Lite3TestPolicyRunnerONNX(std::string policy_name) : PolicyRunnerBase(policy_name),
@@ -101,9 +156,30 @@ public:
         session_ = Ort::Session(env_, model_path_.c_str(), session_options_);
         std::cout << "[ONNX INIT] Model loaded successfully.\n"; 
         
+        Ort::AllocatorWithDefaultOptions allocator;
+        const size_t num_inputs = session_.GetInputCount();
+        input_names_.clear();
+        input_name_ptrs_.clear();
+        input_names_.reserve(num_inputs);
+        input_name_ptrs_.reserve(num_inputs);
+        for (size_t i = 0; i < num_inputs; ++i) {
+            auto name_ptr = session_.GetInputNameAllocated(i, allocator);
+            std::cout << "[ONNX INIT] Input[" << i << "]: " << name_ptr.get() << std::endl;
+            input_names_.push_back(name_ptr.get());
+            input_name_ptrs_.push_back(std::move(name_ptr));
+        }
 
-        input_names_ = {"obs"};
-        output_names_ = {"actions"};
+        const size_t num_outputs = session_.GetOutputCount();
+        output_names_.clear();
+        output_name_ptrs_.clear();
+        output_names_.reserve(num_outputs);
+        output_name_ptrs_.reserve(num_outputs);
+        for (size_t i = 0; i < num_outputs; ++i) {
+            auto name_ptr = session_.GetOutputNameAllocated(i, allocator);
+            std::cout << "[ONNX INIT] Output[" << i << "]: " << name_ptr.get() << std::endl;
+            output_names_.push_back(name_ptr.get());
+            output_name_ptrs_.push_back(std::move(name_ptr));
+        }
 
 
         dof_pos_default_policy.setZero(12);
@@ -120,9 +196,19 @@ public:
 
         kp_ = 30.*VecXf::Ones(12);
         kd_ = 1. *VecXf::Ones(12);
+        // kp_ << 20., 20., 25.,
+        //        20., 20., 25.,
+        //        20., 20., 25.,
+        //        20., 20., 25.;
+        // kd_ << 0.8, 0.8, 1.,
+        //        0.8, 0.8, 1.,
+        //        0.8, 0.8, 1.,
+        //        0.8, 0.8, 1.;
         max_cmd_vel_ << 0.8, 0.8, 0.8;
 
-        tmp_action = VecXf(act_dim_);
+        tmp_action = VecXf::Zero(act_dim_);
+        action = VecXf::Zero(act_dim_);
+        last_action = VecXf::Zero(act_dim_);
         ra.goal_joint_pos = VecXf::Zero(act_dim_);
         ra.goal_joint_vel = VecXf::Zero(act_dim_);
         ra.tau_ff = VecXf::Zero(act_dim_);
@@ -150,7 +236,8 @@ public:
             std::cout << policy_name_ << " ONNX policy network test success" << std::endl;
         }
 
-        decimation_ = 12;
+        decimation_ = 20;
+        ResetObservationHistory();
     }
 
     ~Lite3TestPolicyRunnerONNX() {}
@@ -186,7 +273,8 @@ public:
 
     void OnEnter() override {
         run_cnt_ = 0;
-        current_obs_.setZero(obs_dim_);
+        last_action.setZero();
+        ResetObservationHistory();
         std::cout << "[ONNX ENTER] PolicyRunner entered: " << policy_name_ << std::endl;
     }
 
@@ -194,6 +282,9 @@ public:
         Vec3f base_omgea = ro.base_omega * omega_scale_;
         Vec3f projected_gravity = ro.base_rot_mat.inverse() * gravity_direction;
         Vec3f cmd_vel = ro.cmd_vel_normlized.cwiseProduct(max_cmd_vel_);
+        cmd_vel[0] *= 2.0f;   // lin x
+        cmd_vel[1] *= 2.0f;   // lin y
+        cmd_vel[2] *= 0.25f;  // yaw        
 
         for (int i = 0; i < act_dim_; ++i){
             joint_pos_rl(i) = ro.joint_pos(robot2policy_idx[i]);
@@ -201,15 +292,17 @@ public:
         }
         joint_pos_rl -= dof_pos_default_policy;
 
-        current_obs_.setZero(obs_dim_);
-        current_obs_ << base_omgea,
-                        projected_gravity,
-                        cmd_vel,
-                        joint_pos_rl,
-                        joint_vel_rl,
-                        last_action;
+        obs_frame_ << cmd_vel,
+                      base_omgea,
+                      projected_gravity,
+                      joint_pos_rl,
+                      joint_vel_rl,
+                      last_action;
+        // AppendObservationFrame(obs_frame_);
+        update_history(history, obs_frame_);
 
-        // std::cout << "observations" << std::endl;
+
+        // std::cout << "observations: " << history << std::endl;
         // for (int i = 0; i < current_obs_.size(); ++i) {
         //     std::cout << current_obs_(i) << " ";
         //     if ((i + 1) % 8 == 0) {
@@ -224,7 +317,7 @@ public:
 
         Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
             memory_info_, 
-            current_obs_.data(), current_obs_.size(), 
+            history.data(), history.size(), 
             input_shape.data(), input_shape.size());
         
         std::vector<Ort::Value> inputs;
@@ -244,6 +337,11 @@ public:
             tmp_action(i) = action(policy2robot_idx[i]);
             tmp_action(i) *= action_scale_robot[i];
         }
+        // // clip HipX delta to [-0.39, 0.39]
+        // std::vector<int> hipx_idx = {0, 3, 6, 9}; // 依你 order
+        // for (int idx : hipx_idx){
+        //     tmp_action(idx) = std::clamp(tmp_action(idx), -0.39f, 0.39f);
+        // }
         tmp_action += dof_pos_default_robot;
 
         // std::cout << tmp_action << std::endl;
@@ -258,4 +356,3 @@ public:
         return ra;
     }
 };
-

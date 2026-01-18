@@ -1,0 +1,4 @@
+<mujoco model="Go2_stair">
+    <include file="../../../third_party/URDF_model/Go2/Go2_mjcf/mjcf/go2.xml"/>
+    <include file="./stair.xml"/>
+</mujoco>

@@ -5,16 +5,16 @@ import onnxruntime as ort
 
 # === Step 1: Load TorchScript model ===
 # Example path to a pre-trained TorchScript model (for demonstration only)
-pt_model_path = "model_528.pt"
+pt_model_path = "model_3000.pt"
 print(f" Loading TorchScript model from {pt_model_path}")
 ts_model = torch.jit.load(pt_model_path)
 ts_model.eval()
                             
 # === Step 2: Prepare dummy input ===
 # Example observation dimension (for demonstration only)
-obs_dim = 117
+obs_dim = 45
 # Example number of historical observations (for demonstration only)
-obs_his_num = 40
+obs_his_num = 5
 # Example total input dimension calculated from obs_dim and obs_his_num (for demonstration only)
 obs_total_dim = obs_dim + obs_dim * obs_his_num  # 4817
 print(f" Total ONNX input dimension: {obs_total_dim}")
@@ -24,7 +24,7 @@ dummy_input = torch.ones(1, obs_total_dim)
 
 # === Step 3: Export to ONNX ===
 # Example output path for ONNX model (for demonstration only)
-onnx_model_path = "model_528.onnx"
+onnx_model_path = "policy.onnx"
 torch.onnx.export(
     ts_model,
     dummy_input,

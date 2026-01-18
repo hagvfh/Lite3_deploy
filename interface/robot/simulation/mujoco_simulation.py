@@ -9,6 +9,9 @@ import mujoco
 import mujoco.viewer
 from colorama import init, Fore, Style
 
+
+print(">>> Running simulation from:", __file__)
+
 # Initialize colorama for colored terminal output
 init(autoreset=True)
 
@@ -18,11 +21,13 @@ LOCAL_PORT = 20001
 CTRL_IP = "127.0.0.1"
 CTRL_PORT = 30010
 USE_VIEWER = True
-DT = 0.001
+DT = 0.001 #0.001
 RENDER_INTERVAL = 10
 
+POLICY_DEFAULT = np.array([0.0, -0.8, 1.6] * 4, dtype=np.float32)
+
 URDF_INIT = {
-    "lite3": np.array([0, -1.35453, 2.54948] * 4, dtype=np.float32)
+    "lite3": POLICY_DEFAULT.copy()
 }
 
 class MuJoCoSimulation:
@@ -42,6 +47,8 @@ class MuJoCoSimulation:
         # Load MJCF
         xml_full = str(Path(__file__).resolve().parent / xml_relpath)
         print("xml_full", xml_full)
+        # print("xml_full", xml_full)
+        print("[SIM] MuJoCo simulation script loaded")        
         if not os.path.isfile(xml_full):
             raise FileNotFoundError(f"Cannot find MJCF: {xml_full}")
 
@@ -55,6 +62,9 @@ class MuJoCoSimulation:
 
         # Initialize standing pose
         self._set_initial_pose(model_key)
+
+        #修改
+        # self.last_pos_cmd = POLICY_DEFAULT.reshape(-1,1).copy()
 
         # Buffers
         self.kp_cmd = np.zeros((self.dof_num, 1), np.float32)
@@ -79,7 +89,9 @@ class MuJoCoSimulation:
     def _set_initial_pose(self, key: str):
         """Set joint positions to match PyBullet initial angles."""
         qpos0 = self.data.qpos.copy()
-        qpos0[7:7+self.dof_num] = URDF_INIT[key]
+        init_pose = URDF_INIT[key]
+        print(f"[INIT] Applying URDF init for {key}: {init_pose}")
+        qpos0[7:7+self.dof_num] = init_pose
         self.data.qpos[:] = qpos0
         mujoco.mj_forward(self.model, self.data)
 
@@ -106,6 +118,8 @@ class MuJoCoSimulation:
         print(f"{Fore.GREEN}[IMU] Omega      :{Style.RESET_ALL} {format_array(angvel_b.flatten())}")
         print(f"{Fore.GREEN}[IMU] Acc_body   :{Style.RESET_ALL} {format_array(body_acc.flatten())}")
         print(f"{Fore.YELLOW}[Joint] Position  :{Style.RESET_ALL} {format_array(q.flatten())}")
+        joint_delta = (q.flatten() - POLICY_DEFAULT)
+        print(f"{Fore.YELLOW}[Joint] Pos-Policy:{Style.RESET_ALL} {format_array(joint_delta)}")
         print(f"{Fore.YELLOW}[Joint] Velocity  :{Style.RESET_ALL} {format_array(dq.flatten())}")
         print(f"{Fore.YELLOW}[Joint] Torque    :{Style.RESET_ALL} {format_array(tau.flatten())}")
         print(f"{Fore.MAGENTA}[Joint Cmd] Target Pos:{Style.RESET_ALL} {format_array(self.pos_cmd.T.flatten())}")
@@ -132,6 +146,11 @@ class MuJoCoSimulation:
                 
                 step += 1
                 # 控制律
+                # <<< 修改 4：每 4 步更新一次控制（=50Hz，训练一致） >>>
+                # if step % 4 == 0:
+                #     self._apply_joint_torque()
+                    # self._update_pd_target()
+                # ================================                
 
                 self._apply_joint_torque()
                 # 模拟一步
@@ -151,6 +170,9 @@ class MuJoCoSimulation:
                     self.print_debug_info()
                     self.last_print_time = current_time
                     
+    # def _update_pd_target(self):
+    #     # 保存最新的目标（来自 UDP）
+    #     self.last_pos_cmd = self.pos_cmd.copy()
 
     def _udp_receiver(self):
         """
@@ -184,6 +206,11 @@ class MuJoCoSimulation:
             self.kd_cmd * (self.vel_cmd - dq) +
             self.tau_ff
         )
+
+        # # <<< 修改 7：强制 clip，防止飞 >>>
+        low = self.model.actuator_ctrlrange[:, 0]
+        high = self.model.actuator_ctrlrange[:, 1]
+        self.input_tq = np.clip(self.input_tq.flatten(), low, high)        
         # Write to control buffer
         self.data.ctrl[:] = self.input_tq.flatten()
 

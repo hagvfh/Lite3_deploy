@@ -1,0 +1,25 @@
+Using Keyboard Command Interface
+Lite3 is using simulation 
+[ONNX INIT] Loading model: /home/robot/zht/Lite3_rl_deploy_his/../policy/ppo/policy.onnx
+terminate called after throwing an instance of 'Ort::Exception'
+  what():  Load model from /home/robot/zht/Lite3_rl_deploy_his/../policy/ppo/policy.onnx failed:Load model /home/robot/zht/Lite3_rl_deploy_his/../policy/ppo/policy.onnx failed. File doesn't exist
+Stack trace (most recent call last):
+#15   Object "", at 0xffffffffffffffff, in 
+#14   Object "/home/robot/zht/Lite3_rl_deploy_his/build/rl_deploy", at 0x5d2c6f1def44, in _start
+#13   Source "../csu/libc-start.c", line 392, in __libc_start_main_impl [0x740d66829e3f]
+#12   Source "../sysdeps/nptl/libc_start_call_main.h", line 58, in __libc_start_call_main [0x740d66829d8f]
+#11   Object "/home/robot/zht/Lite3_rl_deploy_his/build/rl_deploy", at 0x5d2c6f1ded4d, in main
+#10   Object "/home/robot/zht/Lite3_rl_deploy_his/build/rl_deploy", at 0x5d2c6f1fb3e2, in StateMachine::StateMachine(types::RobotType)
+#9    Object "/home/robot/zht/Lite3_rl_deploy_his/build/rl_deploy", at 0x5d2c6f1f52d7, in Lite3TestPolicyRunnerONNX::Lite3TestPolicyRunnerONNX(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >)
+#8    Object "/home/robot/zht/Lite3_rl_deploy_his/build/rl_deploy", at 0x5d2c6f1e5a8f, in Ort::ThrowOnError(OrtStatus*)
+#7    Object "/home/robot/zht/Lite3_rl_deploy_his/build/rl_deploy", at 0x5d2c6f1e5a12, in Ort::detail::ThrowStatus(Ort::Status const&)
+#6    Object "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30", at 0x740d682ae4d7, in __cxa_throw
+#5    Object "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30", at 0x740d682ae276, in std::terminate()
+#4    Object "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30", at 0x740d682ae20b, in 
+#3    Object "/usr/lib/x86_64-linux-gnu/libstdc++.so.6.0.30", at 0x740d682a2b9d, in 
+#2    Source "./stdlib/abort.c", line 79, in abort [0x740d668287f2]
+#1    Source "../sysdeps/posix/raise.c", line 26, in raise [0x740d66842475]
+#0  | Source "./nptl/pthread_kill.c", line 89, in __pthread_kill_internal
+    | Source "./nptl/pthread_kill.c", line 78, in __pthread_kill_implementation
+      Source "./nptl/pthread_kill.c", line 44, in __pthread_kill [0x740d668969fc]
+Aborted (Signal sent by tkill() 2931171 1000)
